@@ -1,0 +1,258 @@
+const fs = require('fs');
+
+const WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
+const SEEN_FILE = './seen_experiments.json';
+const ASSETS_FILE = './last_assets.json';
+const BASE_URL = 'https://discord.com';
+const REQUEST_TIMEOUT_MS = 30000;
+const WEBHOOK_RETRIES = 4;
+
+function readJsonArray(filePath) {
+  if (!fs.existsSync(filePath)) {
+    return [];
+  }
+
+  const value = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  if (!Array.isArray(value)) {
+    throw new Error(`${filePath} must contain a JSON array.`);
+  }
+  return value;
+}
+
+function writeJsonAtomically(filePath, value) {
+  const temporaryPath = `${filePath}.${process.pid}.tmp`;
+  fs.writeFileSync(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  fs.renameSync(temporaryPath, filePath);
+}
+
+async function fetchWithTimeout(url, options = {}) {
+  const response = await fetch(url, {
+    ...options,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  });
+
+  if (!response.ok) {
+    throw new Error(`Request failed: ${response.status} ${response.statusText} (${url})`);
+  }
+
+  return response;
+}
+
+function summarizeExperiment(expId) {
+  const withoutDate = expId.replace(/^\d{4}-\d{2}-/, '');
+  const words = withoutDate
+    .split('-')
+    .filter(Boolean)
+    .map(word => {
+      const abbreviations = {
+        cuj: 'CUJ',
+        ai: 'AI',
+        api: 'API',
+        cta: 'CTA',
+        dm: 'DM',
+        rtm: 'RTM',
+        ui: 'UI',
+        ux: 'UX'
+      };
+      return abbreviations[word.toLowerCase()] || word.charAt(0).toUpperCase() + word.slice(1);
+    });
+
+  return words.length > 0 ? words.join(' ') : expId;
+}
+
+function isLikelyExperimentId(expId) {
+  const dateMatch = expId.match(/^(\d{4})-(0[1-9]|1[0-2])-([a-z0-9][a-z0-9-]*)$/i);
+  if (!dateMatch) {
+    return false;
+  }
+
+  const description = dateMatch[3];
+  if (/^\d{2}t\d{2}/i.test(description) || /^[a-f0-9]{12,}$/i.test(description)) {
+    return false;
+  }
+
+  if (description.includes('-')) {
+    const segments = description.split('-').filter(Boolean);
+    return segments.some(segment => segment.length >= 2);
+  }
+
+  return description.length >= 2;
+}
+
+function getConfigurationClues(rawJs, expId) {
+  const expIndex = rawJs.toLowerCase().indexOf(expId);
+  if (expIndex < 0) {
+    return [];
+  }
+
+  const start = Math.max(0, expIndex - 260);
+  const end = Math.min(rawJs.length, expIndex + 360);
+  const context = rawJs.slice(start, end);
+
+  return [...context.matchAll(/["']([a-zA-Z][a-zA-Z0-9_-]{2,})["']\s*[:]\s*(true|false|\d+(?:\.\d+)?)/g)]
+    .map(match => `${match[1]}=${match[2]}`)
+    .filter((clue, index, all) => all.indexOf(clue) === index)
+    .slice(0, 5);
+}
+
+function getRelatedSnippet(rawJs, expId) {
+  const expIndex = rawJs.toLowerCase().indexOf(expId);
+  if (expIndex < 0) {
+    return null;
+  }
+
+  const start = Math.max(0, expIndex - 260);
+  const end = Math.min(rawJs.length, expIndex + 360);
+  return rawJs
+    .slice(start, end)
+    .replace(/```/g, '``\u200b`')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 600);
+}
+
+async function postWebhook(expId, assetPath, relatedSnippet, configurationClues) {
+  const summary = summarizeExperiment(expId);
+  const fields = [
+    {
+      name: 'Identifier',
+      value: `\`${expId}\``,
+      inline: true
+    },
+    {
+      name: 'Source Asset',
+      value: `[Open asset](${BASE_URL}${assetPath})`,
+      inline: true
+    }
+  ];
+
+  if (configurationClues.length > 0) {
+    fields.push({
+      name: 'Configuration Clues',
+      value: configurationClues.map(clue => `\`${clue}\``).join(', '),
+      inline: false
+    });
+  }
+
+  if (relatedSnippet) {
+    fields.push({
+      name: 'Nearby Code',
+      value: `\`\`\`js\n${relatedSnippet}\n\`\`\``,
+      inline: false
+    });
+  }
+
+  const payload = {
+    embeds: [{
+      title: `Experiment: ${summary}`,
+      color: 11335368,
+      fields
+    }]
+  };
+
+
+  for (let attempt = 1; attempt <= WEBHOOK_RETRIES; attempt++) {
+    try {
+      const response = await fetchWithTimeout(WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (response.status === 204) {
+        return;
+      }
+
+      await response.text().catch(() => {});
+      return;
+    } catch (error) {
+      if (attempt === WEBHOOK_RETRIES) {
+        throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** (attempt - 1)));
+    }
+  }
+}
+
+async function checkCanary() {
+  if (!WEBHOOK_URL) {
+    throw new Error('Missing DISCORD_WEBHOOK_URL secret.');
+  }
+
+  const seen = readJsonArray(SEEN_FILE);
+  const lastAssets = readJsonArray(ASSETS_FILE);
+
+  const htmlResponse = await fetchWithTimeout(`${BASE_URL}/app`);
+  const html = await htmlResponse.text();
+  const assetMatches = [...html.matchAll(/\/assets\/[a-zA-Z0-9._-]+\.js/g)];
+  const currentAssets = [...new Set(assetMatches.map(match => match[0]))].sort();
+
+  if (currentAssets.length === 0) {
+    throw new Error('No asset scripts found. Discord may have changed its HTML structure.');
+  }
+
+  if (JSON.stringify(currentAssets) === JSON.stringify(lastAssets)) {
+    console.log('No new Canary build detected.');
+    return;
+  }
+
+  console.log('New Canary build detected. Scanning updated scripts...');
+  let newFinds = 0;
+
+  const assetQueue = [...currentAssets];
+  const discoveredAssets = new Set(currentAssets);
+
+  for (let queueIndex = 0; queueIndex < assetQueue.length; queueIndex++) {
+    const assetPath = assetQueue[queueIndex];
+    if (lastAssets.includes(assetPath)) {
+      continue;
+    }
+
+    const rawResponse = await fetchWithTimeout(`${BASE_URL}${assetPath}`);
+    const rawJs = await rawResponse.text();
+
+    for (const nestedAsset of rawJs.matchAll(/\/assets\/[a-zA-Z0-9._-]+\.js/g)) {
+      if (!discoveredAssets.has(nestedAsset[0])) {
+        discoveredAssets.add(nestedAsset[0]);
+        assetQueue.push(nestedAsset[0]);
+      }
+    }
+
+    const cleanJs = rawJs;
+    const expIds = new Set();
+    const dateRegex = /["'](\d{4}-(?:0[1-9]|1[0-2])-[a-z0-9][a-z0-9-]{2,})["']|\b(\d{4}-(?:0[1-9]|1[0-2])-[a-z0-9][a-z0-9-]{2,})\b/gi;
+
+    let match;
+    while ((match = dateRegex.exec(cleanJs)) !== null) {
+      const expId = (match[1] || match[2]).toLowerCase();
+      if (isLikelyExperimentId(expId)) {
+        expIds.add(expId);
+      }
+    }
+
+    for (const expId of expIds) {
+
+      if (!seen.includes(expId)) {
+        await postWebhook(
+          expId,
+          assetPath,
+          getRelatedSnippet(rawJs, expId),
+          getConfigurationClues(rawJs, expId)
+        );
+        seen.push(expId);
+        writeJsonAtomically(SEEN_FILE, seen);
+        newFinds++;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    }
+  }
+
+  writeJsonAtomically(ASSETS_FILE, [...discoveredAssets].sort());
+  writeJsonAtomically(SEEN_FILE, seen);
+  console.log(`Scan complete. Found ${newFinds} new experiment(s).`);
+}
+
+checkCanary().catch(error => {
+  console.error(error);
+  process.exit(1);
+});
