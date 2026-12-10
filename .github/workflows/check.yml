@@ -40,3 +40,4 @@ jobs:
           git config --local user.name "github-actions[bot]"
           git add seen_experiments.json last_assets.json
           git diff --quiet && git diff --staged --quiet || (git commit -m "Update tracked experiments and assets" && git pull --rebase origin "${GITHUB_REF_NAME}" && git push)
+        
