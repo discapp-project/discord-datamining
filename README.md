@@ -6,3 +6,10 @@ A small tracker that checks Discord Canary's public web app assets for new exper
 
 # How to Use
 To get updates in your server, join our community [Discord](https://discord.gg/zRrTVfuAMN) and follow the datamine channel! That allows you to see everything on your server without having to manage or setup any code :)
+
+# Disclaimer
+We are not affiliated, associated, authorized, endorsed by, or in any way officially connected with Discord Inc., or any of its subsidiaries or its affiliates. Some code found within this repository may be owned by Discord Inc.
+
+The contents of this repository exist purely for educational purposes and its creators do not condone sharing the content found here on any social media platform as your own.
+
+The contents of this repository are subject to change at the discretion of Discord Inc. or be completely removed. Any new products or features discovered are subject to change and not guaranteed to release.
