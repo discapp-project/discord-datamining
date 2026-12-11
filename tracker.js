@@ -111,7 +111,63 @@ function getRelatedSnippet(rawJs, expId) {
     .slice(0, 600);
 }
 
-async function postWebhook(expId, assetPath, relatedSnippet, configurationClues) {
+function findMatchingBrace(text, openingBraceIndex) {
+  let depth = 0;
+  for (let index = openingBraceIndex; index < text.length; index++) {
+    if (text[index] === '{') {
+      depth++;
+    } else if (text[index] === '}') {
+      depth--;
+      if (depth === 0) {
+        return index;
+      }
+    }
+  }
+  return -1;
+}
+
+function getVariantClues(rawJs, expId) {
+  const expIndex = rawJs.toLowerCase().indexOf(expId);
+  if (expIndex < 0) {
+    return [];
+  }
+
+  const context = rawJs.slice(expIndex, expIndex + 1600);
+  const variationsMatch = context.match(/variations\s*:\s*\{/);
+  if (!variationsMatch) {
+    return [];
+  }
+
+  const variationsBraceIndex = context.indexOf('{', variationsMatch.index);
+  const variationsEndIndex = findMatchingBrace(context, variationsBraceIndex);
+  if (variationsEndIndex < 0) {
+    return [];
+  }
+
+  const variationsContent = context.slice(variationsBraceIndex + 1, variationsEndIndex);
+  const clues = [];
+
+  for (const match of variationsContent.matchAll(/(?:^|,)(\d+)\s*:\s*\{/g)) {
+    const configBraceIndex = variationsContent.indexOf('{', match.index + match[0].indexOf('{'));
+    const configEndIndex = findMatchingBrace(variationsContent, configBraceIndex);
+    if (configEndIndex < 0) {
+      continue;
+    }
+
+    const config = variationsContent
+      .slice(configBraceIndex + 1, configEndIndex)
+      .replace(/!0/g, 'true')
+      .replace(/!1/g, 'false')
+      .replace(/\s+/g, '')
+      .slice(0, 180);
+
+    clues.push(`Variant ${match[1]}: ${config || 'no config overrides'}`);
+  }
+
+  return clues.slice(0, 8);
+}
+
+async function postWebhook(expId, assetPath, relatedSnippet, configurationClues, variantClues) {
   const summary = summarizeExperiment(expId);
   const fields = [
     {
@@ -125,6 +181,14 @@ async function postWebhook(expId, assetPath, relatedSnippet, configurationClues)
       inline: true
     }
   ];
+
+  if (variantClues.length > 0) {
+    fields.push({
+      name: 'Variations',
+      value: variantClues.map(clue => `\`${clue}\``).join('\n'),
+      inline: false
+    });
+  }
 
   if (configurationClues.length > 0) {
     fields.push({
@@ -191,12 +255,17 @@ async function checkCanary() {
     throw new Error('No asset scripts found. Discord may have changed its HTML structure.');
   }
 
-  if (JSON.stringify(currentAssets) === JSON.stringify(lastAssets)) {
+  const forceRescan = process.env.FORCE_RESCAN === '1' || !process.env.GITHUB_ACTIONS;
+  if (JSON.stringify(currentAssets) === JSON.stringify(lastAssets) && !forceRescan) {
     console.log('No new Canary build detected.');
     return;
   }
 
-  console.log('New Canary build detected. Scanning updated scripts...');
+  if (forceRescan && JSON.stringify(currentAssets) === JSON.stringify(lastAssets)) {
+    console.log('No build change detected. Rescanning current assets for removed or unseen experiments...');
+  } else {
+    console.log('New Canary build detected. Scanning updated scripts...');
+  }
   let newFinds = 0;
 
   const assetQueue = [...currentAssets];
@@ -204,7 +273,7 @@ async function checkCanary() {
 
   for (let queueIndex = 0; queueIndex < assetQueue.length; queueIndex++) {
     const assetPath = assetQueue[queueIndex];
-    if (lastAssets.includes(assetPath)) {
+    if (!forceRescan && lastAssets.includes(assetPath)) {
       continue;
     }
 
@@ -237,7 +306,8 @@ async function checkCanary() {
           expId,
           assetPath,
           getRelatedSnippet(rawJs, expId),
-          getConfigurationClues(rawJs, expId)
+          getConfigurationClues(rawJs, expId),
+          getVariantClues(rawJs, expId)
         );
         seen.push(expId);
         writeJsonAtomically(SEEN_FILE, seen);
