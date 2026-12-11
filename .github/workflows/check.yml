@@ -32,12 +32,17 @@ jobs:
       - name: Run Canary tracker
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: node tracker.js
+        run: node experiment-tracker/tracker.js
+
+      - name: Run Canary strings tracker
+        env:
+          DISCORD_STRINGS_WEBHOOK_URL: ${{ secrets.DISCORD_STRINGS_WEBHOOK_URL }}
+        run: node strings-tracker/tracker.js
 
       - name: Save updated state files
         run: |
           git config --local user.email "github-actions[bot]@github.com"
           git config --local user.name "github-actions[bot]"
-          git add seen_experiments.json last_assets.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Update tracked experiments and assets" && git pull --rebase origin "${GITHUB_REF_NAME}" && git push)
+          git add experiment-tracker/seen_experiments.json experiment-tracker/last_assets.json experiment-tracker/active_experiments.json strings-tracker/last_strings.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Update tracked Discord datamines" && git pull --rebase origin "${GITHUB_REF_NAME}" && git push)
         

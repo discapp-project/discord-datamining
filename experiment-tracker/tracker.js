@@ -1,8 +1,10 @@
 const fs = require('fs');
+const path = require('path');
 
 const WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
-const SEEN_FILE = './seen_experiments.json';
-const ASSETS_FILE = './last_assets.json';
+const SEEN_FILE = path.join(__dirname, 'seen_experiments.json');
+const ASSETS_FILE = path.join(__dirname, 'last_assets.json');
+const ACTIVE_FILE = path.join(__dirname, 'active_experiments.json');
 const BASE_URL = 'https://discord.com';
 const REQUEST_TIMEOUT_MS = 30000;
 const WEBHOOK_RETRIES = 4;
@@ -77,6 +79,15 @@ function isLikelyExperimentId(expId) {
   }
 
   return description.length >= 2;
+}
+
+function findRemovedExperiments(previousIds, currentIds) {
+  const currentSet = new Set(currentIds);
+  return previousIds.filter(expId => !currentSet.has(expId));
+}
+
+function shouldSkipScan(currentAssets, previousAssets, hasActiveSnapshot, forceRescan) {
+  return hasActiveSnapshot && !forceRescan && JSON.stringify(currentAssets) === JSON.stringify(previousAssets);
 }
 
 function getConfigurationClues(rawJs, expId) {
@@ -167,6 +178,24 @@ function getVariantClues(rawJs, expId) {
   return clues.slice(0, 8);
 }
 
+async function postPayload(payload) {
+  for (let attempt = 1; attempt <= WEBHOOK_RETRIES; attempt++) {
+    try {
+      await fetchWithTimeout(WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      return;
+    } catch (error) {
+      if (attempt === WEBHOOK_RETRIES) {
+        throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** (attempt - 1)));
+    }
+  }
+}
+
 async function postWebhook(expId, assetPath, relatedSnippet, configurationClues, variantClues) {
   const summary = summarizeExperiment(expId);
   const fields = [
@@ -215,27 +244,23 @@ async function postWebhook(expId, assetPath, relatedSnippet, configurationClues,
   };
 
 
-  for (let attempt = 1; attempt <= WEBHOOK_RETRIES; attempt++) {
-    try {
-      const response = await fetchWithTimeout(WEBHOOK_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
+  await postPayload(payload);
+}
 
-      if (response.status === 204) {
-        return;
-      }
-
-      await response.text().catch(() => {});
-      return;
-    } catch (error) {
-      if (attempt === WEBHOOK_RETRIES) {
-        throw error;
-      }
-      await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** (attempt - 1)));
-    }
-  }
+async function postExperimentRemoved(expId) {
+  const summary = summarizeExperiment(expId);
+  await postPayload({
+    embeds: [{
+      title: `Experiment Removed: ${summary}`,
+      description: 'This experiment ID was present in the previous Canary scan but is no longer present in the current assets.',
+      color: 15158332,
+      fields: [{
+        name: 'Identifier',
+        value: `\`${expId}\``,
+        inline: true
+      }]
+    }]
+  });
 }
 
 async function checkCanary() {
@@ -245,6 +270,8 @@ async function checkCanary() {
 
   const seen = readJsonArray(SEEN_FILE);
   const lastAssets = readJsonArray(ASSETS_FILE);
+  const previousActiveExperiments = readJsonArray(ACTIVE_FILE);
+  const hasActiveSnapshot = fs.existsSync(ACTIVE_FILE);
 
   const htmlResponse = await fetchWithTimeout(`${BASE_URL}/app`);
   const html = await htmlResponse.text();
@@ -256,7 +283,7 @@ async function checkCanary() {
   }
 
   const forceRescan = process.env.FORCE_RESCAN === '1' || !process.env.GITHUB_ACTIONS;
-  if (JSON.stringify(currentAssets) === JSON.stringify(lastAssets) && !forceRescan) {
+  if (shouldSkipScan(currentAssets, lastAssets, hasActiveSnapshot, forceRescan)) {
     console.log('No new Canary build detected.');
     return;
   }
@@ -267,15 +294,13 @@ async function checkCanary() {
     console.log('New Canary build detected. Scanning updated scripts...');
   }
   let newFinds = 0;
+  const currentExperiments = new Set();
 
   const assetQueue = [...currentAssets];
   const discoveredAssets = new Set(currentAssets);
 
   for (let queueIndex = 0; queueIndex < assetQueue.length; queueIndex++) {
     const assetPath = assetQueue[queueIndex];
-    if (!forceRescan && lastAssets.includes(assetPath)) {
-      continue;
-    }
 
     const rawResponse = await fetchWithTimeout(`${BASE_URL}${assetPath}`);
     const rawJs = await rawResponse.text();
@@ -300,6 +325,7 @@ async function checkCanary() {
     }
 
     for (const expId of expIds) {
+      currentExperiments.add(expId);
 
       if (!seen.includes(expId)) {
         await postWebhook(
@@ -317,12 +343,26 @@ async function checkCanary() {
     }
   }
 
+  const removedExperiments = hasActiveSnapshot
+    ? findRemovedExperiments(previousActiveExperiments, currentExperiments)
+    : [];
+
+  for (const expId of removedExperiments) {
+    await postExperimentRemoved(expId);
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+
   writeJsonAtomically(ASSETS_FILE, [...discoveredAssets].sort());
   writeJsonAtomically(SEEN_FILE, seen);
-  console.log(`Scan complete. Found ${newFinds} new experiment(s).`);
+  writeJsonAtomically(ACTIVE_FILE, [...currentExperiments].sort());
+  console.log(`Scan complete. Found ${newFinds} new and ${removedExperiments.length} removed experiment(s).`);
 }
 
-checkCanary().catch(error => {
-  console.error(error);
-  process.exit(1);
-});
+if (require.main === module) {
+  checkCanary().catch(error => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+
+module.exports = { findRemovedExperiments, shouldSkipScan };
