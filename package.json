@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "track:experiments": "node experiment-tracker/tracker.js",
-    "check:experiments": "node --test experiment-tracker/tracker.test.js"
+    "check:experiments": "node --test experiment-tracker/tracker.test.js",
+    "check:strings": "node --test strings-tracker/strings.test.js",
+    "track:strings": "node strings-tracker/tracker.js"
   }
 }
