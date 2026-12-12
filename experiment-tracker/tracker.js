@@ -5,7 +5,7 @@ const WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
 const SEEN_FILE = path.join(__dirname, 'seen_experiments.json');
 const ASSETS_FILE = path.join(__dirname, 'last_assets.json');
 const ACTIVE_FILE = path.join(__dirname, 'active_experiments.json');
-const BASE_URL = 'https://discord.com';
+const BASE_URL = 'https://canary.discord.com';
 const REQUEST_TIMEOUT_MS = 30000;
 const WEBHOOK_RETRIES = 4;
 

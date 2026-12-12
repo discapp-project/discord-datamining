@@ -69,7 +69,10 @@ function isLikelyUserFacingText(value) {
 }
 
 function isGeneratedStringId(id) {
-  return /^[A-Za-z0-9/+]{5,8}$/.test(id) && /[A-Z/+]/.test(id) && !/^\d+$/.test(id);
+  return /^[A-Za-z0-9/+]{5,8}$/.test(id)
+    && /[A-Z/+]/.test(id)
+    && !/^\d+$/.test(id)
+    && !/^[A-Z][a-z]+$/.test(id);
 }
 
 function extractStringCatalog(source) {
