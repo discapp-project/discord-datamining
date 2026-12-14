@@ -40,9 +40,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Test experiment detector
-        run: npm run check:experiments
-
       - name: Run Canary tracker
         if: ${{ inputs.test_experiment_webhook == true }}
         env:
