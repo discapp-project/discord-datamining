@@ -263,9 +263,24 @@ async function postExperimentRemoved(expId) {
   });
 }
 
+async function postWebhookTest() {
+  await postPayload({
+    embeds: [{
+      title: 'Experiment Tracker Test',
+      description: 'Webhook delivery test. No experiment state was changed.',
+      color: 11335368
+    }]
+  });
+}
+
 async function checkCanary() {
   if (!WEBHOOK_URL) {
     throw new Error('Missing DISCORD_WEBHOOK_URL secret.');
+  }
+  if (process.argv.includes('--test-webhook')) {
+    await postWebhookTest();
+    console.log('Posted an experiment tracker test message. State files were not changed.');
+    return;
   }
 
   const seen = readJsonArray(SEEN_FILE);

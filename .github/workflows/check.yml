@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: '15,55 * * * *'
   workflow_dispatch:
+    inputs:
+      test_experiment_webhook:
+        description: 'Post a test message to the experiment channel'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -30,19 +36,22 @@ jobs:
         run: npm ci
 
       - name: Run Canary tracker
+        if: ${{ inputs.test_experiment_webhook == true }}
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: node experiment-tracker/tracker.js
+        run: node tracker.js --test-webhook
 
-      - name: Run Canary strings tracker
+      - name: Scan Canary experiments
+        if: ${{ inputs.test_experiment_webhook != true }}
         env:
-          DISCORD_STRINGS_WEBHOOK_URL: ${{ secrets.DISCORD_STRINGS_WEBHOOK_URL }}
-        run: node strings-tracker/tracker.js
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: node tracker.js
 
       - name: Save updated state files
+        if: ${{ inputs.test_experiment_webhook != true }}
         run: |
           git config --local user.email "github-actions[bot]@github.com"
           git config --local user.name "github-actions[bot]"
-          git add experiment-tracker/seen_experiments.json experiment-tracker/last_assets.json experiment-tracker/active_experiments.json strings-tracker/last_strings.json
+          git add seen_experiments.json last_assets.json active_experiments.json
           git diff --quiet && git diff --staged --quiet || (git commit -m "Update tracked Discord datamines" && git pull --rebase origin "${GITHUB_REF_NAME}" && git push)
         
