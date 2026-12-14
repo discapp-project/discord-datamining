@@ -10,6 +10,11 @@ on:
         required: false
         default: false
         type: boolean
+      baseline_experiments:
+        description: 'Record current experiments without posting historical discoveries'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -35,14 +40,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test experiment detector
+        run: npm run check:experiments
+
       - name: Run Canary tracker
         if: ${{ inputs.test_experiment_webhook == true }}
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: node tracker.js --test-webhook
 
+      - name: Baseline current experiments
+        if: ${{ inputs.test_experiment_webhook != true && inputs.baseline_experiments == true }}
+        run: node tracker.js --baseline
+
       - name: Scan Canary experiments
-        if: ${{ inputs.test_experiment_webhook != true }}
+        if: ${{ inputs.test_experiment_webhook != true && inputs.baseline_experiments != true }}
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: node tracker.js
@@ -52,6 +64,6 @@ jobs:
         run: |
           git config --local user.email "github-actions[bot]@github.com"
           git config --local user.name "github-actions[bot]"
-          git add seen_experiments.json last_assets.json active_experiments.json
+          git add records/seen_experiments.json records/last_assets.json records/active_experiments.json
           git diff --quiet && git diff --staged --quiet || (git commit -m "Update tracked Discord datamines" && git pull --rebase origin "${GITHUB_REF_NAME}" && git push)
         

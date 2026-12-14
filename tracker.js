@@ -2,12 +2,18 @@ const fs = require('fs');
 const path = require('path');
 
 const WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
-const SEEN_FILE = path.join(__dirname, 'seen_experiments.json');
-const ASSETS_FILE = path.join(__dirname, 'last_assets.json');
-const ACTIVE_FILE = path.join(__dirname, 'active_experiments.json');
-const BASE_URL = 'https://canary.discord.com';
+const RECORDS_DIR = path.join(__dirname, 'records');
+const SEEN_FILE = path.join(RECORDS_DIR, 'seen_experiments.json');
+const ASSETS_FILE = path.join(RECORDS_DIR, 'last_assets.json');
+const ACTIVE_FILE = path.join(RECORDS_DIR, 'active_experiments.json');
+const HOSTS = [
+  { key: 'canary', baseUrl: 'https://canary.discord.com' },
+  { key: 'production', baseUrl: 'https://discord.com' }
+];
 const REQUEST_TIMEOUT_MS = 30000;
 const WEBHOOK_RETRIES = 4;
+const FULL_RESCAN_INTERVAL_MS = 12 * 60 * 60 * 1000;
+const MAX_ASSET_FETCH_CONCURRENCY = 12;
 
 function readJsonArray(filePath) {
   if (!fs.existsSync(filePath)) {
@@ -17,6 +23,51 @@ function readJsonArray(filePath) {
   const value = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   if (!Array.isArray(value)) {
     throw new Error(`${filePath} must contain a JSON array.`);
+  }
+  return value;
+}
+
+function readJsonFile(filePath, fallback) {
+  if (!fs.existsSync(filePath)) {
+    return fallback;
+  }
+  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+}
+
+function normalizeAssetSnapshots(value) {
+  if (Array.isArray(value)) {
+    return {
+      canary: {
+        entryAssets: value,
+        discoveredAssets: value,
+        lastFullScanAt: null
+      }
+    };
+  }
+  if (!value || typeof value !== 'object') {
+    throw new Error(`${ASSETS_FILE} must contain an object keyed by host.`);
+  }
+
+  for (const [host, snapshot] of Object.entries(value)) {
+    if (!snapshot || !Array.isArray(snapshot.entryAssets) || !Array.isArray(snapshot.discoveredAssets)) {
+      throw new Error(`${ASSETS_FILE} has an invalid asset snapshot for ${host}.`);
+    }
+  }
+  return value;
+}
+
+function normalizeActiveSnapshots(value) {
+  if (Array.isArray(value)) {
+    return { canary: value };
+  }
+  if (!value || typeof value !== 'object') {
+    throw new Error(`${ACTIVE_FILE} must contain an object keyed by host.`);
+  }
+
+  for (const [host, experiments] of Object.entries(value)) {
+    if (!Array.isArray(experiments)) {
+      throw new Error(`${ACTIVE_FILE} has an invalid experiment list for ${host}.`);
+    }
   }
   return value;
 }
@@ -86,8 +137,101 @@ function findRemovedExperiments(previousIds, currentIds) {
   return previousIds.filter(expId => !currentSet.has(expId));
 }
 
-function shouldSkipScan(currentAssets, previousAssets, hasActiveSnapshot, forceRescan) {
-  return hasActiveSnapshot && !forceRescan && JSON.stringify(currentAssets) === JSON.stringify(previousAssets);
+function getScanDecision(currentAssets, previousSnapshot, forceRescan, now = Date.now()) {
+  if (forceRescan) {
+    return { shouldScan: true, reason: 'forced rescan' };
+  }
+  if (!previousSnapshot || !Array.isArray(previousSnapshot.entryAssets)) {
+    return { shouldScan: true, reason: 'no saved host snapshot' };
+  }
+  if (JSON.stringify(currentAssets) !== JSON.stringify(previousSnapshot.entryAssets)) {
+    return { shouldScan: true, reason: 'entry assets changed' };
+  }
+
+  const lastFullScanAt = Date.parse(previousSnapshot.lastFullScanAt || '');
+  if (!Number.isFinite(lastFullScanAt) || now - lastFullScanAt >= FULL_RESCAN_INTERVAL_MS) {
+    return { shouldScan: true, reason: 'periodic full scan due' };
+  }
+  return { shouldScan: false, reason: 'entry assets unchanged' };
+}
+
+function extractAssetPaths(source) {
+  return [...new Set([...source.matchAll(/\/assets\/[a-zA-Z0-9._-]+\.js/g)].map(match => match[0]))];
+}
+
+function extractRuntimeChunkPaths(source) {
+  const runtimeStart = source.indexOf('.u=e=>');
+  if (runtimeStart < 0) {
+    return [];
+  }
+
+  const runtimeEnd = source.indexOf(',p.g=', runtimeStart);
+  const runtime = runtimeEnd < 0 ? source.slice(runtimeStart, runtimeStart + 50000) : source.slice(runtimeStart, runtimeEnd);
+  const hashes = new Map(
+    [...runtime.matchAll(/(\d+):"([a-f0-9]{8,64})"/gi)].map(match => [match[1], match[2]])
+  );
+  const directHashes = new Map(
+    [...runtime.matchAll(/if\((\d+)\s*===\s*e\)\s*return""\+e\+"\.([a-f0-9]{8,64})\.js"/gi)]
+      .map(match => [match[1], match[2]])
+  );
+  const chunkIds = new Set([
+    ...[...source.matchAll(/\.e\((\d+)\)/g)].map(match => match[1]),
+    ...[...source.matchAll(/"en-US":\(\)=>n\.e\((\d+)\)\.then\(n\.bind\(n,\d+\)\)/g)].map(match => match[1])
+  ]);
+
+  return [...chunkIds]
+    .filter(chunkId => hashes.has(chunkId) || directHashes.has(chunkId))
+    .map(chunkId => directHashes.has(chunkId)
+      ? `/assets/${chunkId}.${directHashes.get(chunkId)}.js`
+      : `/assets/${hashes.get(chunkId)}.js`);
+}
+
+function extractDiscoveredAssetPaths(source) {
+  return [...new Set([...extractAssetPaths(source), ...extractRuntimeChunkPaths(source)])];
+}
+
+async function crawlAssetQueue(baseUrl, entryAssets, onAsset, fetchAsset = async url => {
+  const response = await fetchWithTimeout(url);
+  return response.text();
+}) {
+  const assetQueue = [...entryAssets];
+  const discoveredAssets = new Set(entryAssets);
+  let queueIndex = 0;
+  let scannedAssetCount = 0;
+  let firstError;
+
+  async function worker() {
+    while (!firstError) {
+      const currentIndex = queueIndex++;
+      if (currentIndex >= assetQueue.length) {
+        return;
+      }
+
+      const assetPath = assetQueue[currentIndex];
+      try {
+        const rawJs = await fetchAsset(`${baseUrl}${assetPath}`);
+        onAsset(assetPath, rawJs);
+        scannedAssetCount++;
+
+        for (const discoveredAsset of extractDiscoveredAssetPaths(rawJs)) {
+          if (!discoveredAssets.has(discoveredAsset)) {
+            discoveredAssets.add(discoveredAsset);
+            assetQueue.push(discoveredAsset);
+          }
+        }
+      } catch (error) {
+        firstError ||= error;
+      }
+    }
+  }
+
+  const workerCount = Math.min(MAX_ASSET_FETCH_CONCURRENCY, assetQueue.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (firstError) {
+    throw firstError;
+  }
+
+  return { discoveredAssets, scannedAssetCount };
 }
 
 function getConfigurationClues(rawJs, expId) {
@@ -196,7 +340,7 @@ async function postPayload(payload) {
   }
 }
 
-async function postWebhook(expId, assetPath, relatedSnippet, configurationClues, variantClues) {
+async function postWebhook(expId, baseUrl, assetPath, relatedSnippet, configurationClues, variantClues) {
   const summary = summarizeExperiment(expId);
   const fields = [
     {
@@ -206,7 +350,7 @@ async function postWebhook(expId, assetPath, relatedSnippet, configurationClues,
     },
     {
       name: 'Source Asset',
-      value: `[Open asset](${BASE_URL}${assetPath})`,
+      value: `[Open asset](${baseUrl}${assetPath})`,
       inline: true
     }
   ];
@@ -274,7 +418,9 @@ async function postWebhookTest() {
 }
 
 async function checkCanary() {
-  if (!WEBHOOK_URL) {
+  const dryRun = process.argv.includes('--dry-run');
+  const baselineOnly = process.argv.includes('--baseline');
+  if (!WEBHOOK_URL && !dryRun && !baselineOnly) {
     throw new Error('Missing DISCORD_WEBHOOK_URL secret.');
   }
   if (process.argv.includes('--test-webhook')) {
@@ -283,94 +429,129 @@ async function checkCanary() {
     return;
   }
 
-  const seen = readJsonArray(SEEN_FILE);
-  const lastAssets = readJsonArray(ASSETS_FILE);
-  const previousActiveExperiments = readJsonArray(ACTIVE_FILE);
+  const seen = new Set(readJsonArray(SEEN_FILE));
+  const assetSnapshots = normalizeAssetSnapshots(readJsonFile(ASSETS_FILE, {}));
+  const previousActiveExperiments = normalizeActiveSnapshots(readJsonFile(ACTIVE_FILE, {}));
   const hasActiveSnapshot = fs.existsSync(ACTIVE_FILE);
-
-  const htmlResponse = await fetchWithTimeout(`${BASE_URL}/app`);
-  const html = await htmlResponse.text();
-  const assetMatches = [...html.matchAll(/\/assets\/[a-zA-Z0-9._-]+\.js/g)];
-  const currentAssets = [...new Set(assetMatches.map(match => match[0]))].sort();
-
-  if (currentAssets.length === 0) {
-    throw new Error('No asset scripts found. Discord may have changed its HTML structure.');
-  }
-
   const forceRescan = process.env.FORCE_RESCAN === '1' || !process.env.GITHUB_ACTIONS;
-  if (shouldSkipScan(currentAssets, lastAssets, hasActiveSnapshot, forceRescan)) {
-    console.log('No new Canary build detected.');
-    return;
-  }
+  const currentActiveExperiments = Object.fromEntries(HOSTS.map(({ key }) => [
+    key,
+    previousActiveExperiments[key] || []
+  ]));
+  let totalNewFinds = 0;
 
-  if (forceRescan && JSON.stringify(currentAssets) === JSON.stringify(lastAssets)) {
-    console.log('No build change detected. Rescanning current assets for removed or unseen experiments...');
-  } else {
-    console.log('New Canary build detected. Scanning updated scripts...');
-  }
-  let newFinds = 0;
-  const currentExperiments = new Set();
+  for (const host of HOSTS) {
+    const htmlResponse = await fetchWithTimeout(`${host.baseUrl}/app`);
+    const html = await htmlResponse.text();
+    const currentAssets = extractAssetPaths(html).sort();
 
-  const assetQueue = [...currentAssets];
-  const discoveredAssets = new Set(currentAssets);
-
-  for (let queueIndex = 0; queueIndex < assetQueue.length; queueIndex++) {
-    const assetPath = assetQueue[queueIndex];
-
-    const rawResponse = await fetchWithTimeout(`${BASE_URL}${assetPath}`);
-    const rawJs = await rawResponse.text();
-
-    for (const nestedAsset of rawJs.matchAll(/\/assets\/[a-zA-Z0-9._-]+\.js/g)) {
-      if (!discoveredAssets.has(nestedAsset[0])) {
-        discoveredAssets.add(nestedAsset[0]);
-        assetQueue.push(nestedAsset[0]);
-      }
+    if (currentAssets.length === 0) {
+      throw new Error(`No asset scripts found for ${host.key}. Discord may have changed its HTML structure.`);
     }
 
-    const cleanJs = rawJs;
-    const expIds = new Set();
-    const dateRegex = /["'](\d{4}-(?:0[1-9]|1[0-2])-[a-z0-9][a-z0-9-]{2,})["']|\b(\d{4}-(?:0[1-9]|1[0-2])-[a-z0-9][a-z0-9-]{2,})\b/gi;
-
-    let match;
-    while ((match = dateRegex.exec(cleanJs)) !== null) {
-      const expId = (match[1] || match[2]).toLowerCase();
-      if (isLikelyExperimentId(expId)) {
-        expIds.add(expId);
-      }
+    const previousSnapshot = assetSnapshots[host.key];
+    const decision = getScanDecision(currentAssets, previousSnapshot, forceRescan);
+    if (!decision.shouldScan) {
+      console.log(`${host.key}: skipped (${decision.reason}); ${currentAssets.length} entry assets.`);
+      continue;
     }
 
-    for (const expId of expIds) {
-      currentExperiments.add(expId);
+    console.log(`${host.key}: scanning (${decision.reason}); ${currentAssets.length} entry assets.`);
+    const hostExperiments = new Set();
+    const discoveries = new Map();
+    let hostNewFinds = 0;
 
-      if (!seen.includes(expId)) {
+    const { discoveredAssets, scannedAssetCount } = await crawlAssetQueue(
+      host.baseUrl,
+      currentAssets,
+      (assetPath, rawJs) => {
+      const expIds = new Set();
+      const dateRegex = /["'](\d{4}-(?:0[1-9]|1[0-2])-[a-z0-9][a-z0-9-]{2,})["']|\b(\d{4}-(?:0[1-9]|1[0-2])-[a-z0-9][a-z0-9-]{2,})\b/gi;
+
+      let match;
+      while ((match = dateRegex.exec(rawJs)) !== null) {
+        const expId = (match[1] || match[2]).toLowerCase();
+        if (isLikelyExperimentId(expId)) {
+          expIds.add(expId);
+        }
+      }
+
+      for (const expId of expIds) {
+        hostExperiments.add(expId);
+        if (!discoveries.has(expId)) {
+          discoveries.set(expId, { assetPath, rawJs });
+        }
+      }
+      }
+    );
+
+    for (const [expId, { assetPath, rawJs }] of discoveries) {
+      if (seen.has(expId)) {
+        continue;
+      }
+
+      hostNewFinds++;
+      totalNewFinds++;
+      if (dryRun) {
+        seen.add(expId);
+        const action = baselineOnly ? 'would baseline' : 'would post';
+        console.log(`${host.key}: ${action} ${expId} from ${assetPath}.`);
+      } else if (baselineOnly) {
+        seen.add(expId);
+        console.log(`${host.key}: baselined ${expId} without posting.`);
+      } else {
         await postWebhook(
           expId,
+          host.baseUrl,
           assetPath,
           getRelatedSnippet(rawJs, expId),
           getConfigurationClues(rawJs, expId),
           getVariantClues(rawJs, expId)
         );
-        seen.push(expId);
-        writeJsonAtomically(SEEN_FILE, seen);
-        newFinds++;
+        seen.add(expId);
+        writeJsonAtomically(SEEN_FILE, [...seen].sort());
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
     }
+
+    currentActiveExperiments[host.key] = [...hostExperiments].sort();
+    assetSnapshots[host.key] = {
+      entryAssets: currentAssets,
+      discoveredAssets: [...discoveredAssets].sort(),
+      lastFullScanAt: new Date().toISOString()
+    };
+    const newFindsLabel = dryRun
+      ? baselineOnly ? 'would baseline' : 'would post'
+      : baselineOnly ? 'baselined' : 'posted';
+    console.log(`${host.key}: scanned ${scannedAssetCount} assets, found ${hostExperiments.size} IDs, ${newFindsLabel} ${hostNewFinds} new.`);
   }
 
+  const previousExperimentSet = new Set(Object.values(previousActiveExperiments).flat());
+  const currentExperimentSet = new Set(Object.values(currentActiveExperiments).flat());
   const removedExperiments = hasActiveSnapshot
-    ? findRemovedExperiments(previousActiveExperiments, currentExperiments)
+    ? findRemovedExperiments([...previousExperimentSet], currentExperimentSet)
     : [];
 
   for (const expId of removedExperiments) {
-    await postExperimentRemoved(expId);
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    if (dryRun) {
+      console.log(`Would report removed experiment ${expId}.`);
+    } else if (baselineOnly) {
+      console.log(`Baseline: suppressed removal notification for ${expId}.`);
+    } else {
+      await postExperimentRemoved(expId);
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
   }
 
-  writeJsonAtomically(ASSETS_FILE, [...discoveredAssets].sort());
-  writeJsonAtomically(SEEN_FILE, seen);
-  writeJsonAtomically(ACTIVE_FILE, [...currentExperiments].sort());
-  console.log(`Scan complete. Found ${newFinds} new and ${removedExperiments.length} removed experiment(s).`);
+  if (!dryRun) {
+    writeJsonAtomically(ASSETS_FILE, assetSnapshots);
+    writeJsonAtomically(SEEN_FILE, [...seen].sort());
+    writeJsonAtomically(ACTIVE_FILE, currentActiveExperiments);
+  }
+  const summary = dryRun
+    ? baselineOnly ? 'Would baseline' : 'Would post'
+    : baselineOnly ? 'Baselined' : 'Found';
+  console.log(`${summary} ${totalNewFinds} new and ${removedExperiments.length} removed experiment(s) across ${HOSTS.length} hosts${dryRun ? '; no state was changed.' : baselineOnly ? '; no messages were sent.' : '.'}`);
 }
 
 if (require.main === module) {
@@ -380,4 +561,14 @@ if (require.main === module) {
   });
 }
 
-module.exports = { findRemovedExperiments, shouldSkipScan };
+module.exports = {
+  extractAssetPaths,
+  crawlAssetQueue,
+  extractDiscoveredAssetPaths,
+  extractRuntimeChunkPaths,
+  findRemovedExperiments,
+  getScanDecision,
+  isLikelyExperimentId,
+  normalizeActiveSnapshots,
+  normalizeAssetSnapshots
+};
