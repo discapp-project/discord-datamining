@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "track:experiments": "node tracker.js"
+    "track:experiments": "node tracker.js",
+    "start": "node server.js"
   }
 }

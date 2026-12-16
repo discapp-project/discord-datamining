@@ -61,6 +61,6 @@ jobs:
         run: |
           git config --local user.email "github-actions[bot]@github.com"
           git config --local user.name "github-actions[bot]"
-          git add records/seen_experiments.json records/last_assets.json records/active_experiments.json
+          git add records/seen_experiments.json records/last_assets.json records/active_experiments.json records/experiment_history.json records/scan_history.json
           git diff --quiet && git diff --staged --quiet || (git commit -m "Update tracked Discord datamines" && git pull --rebase origin "${GITHUB_REF_NAME}" && git push)
         
