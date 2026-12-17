@@ -2724,5 +2724,34 @@
         "elapsedMs": 148
       }
     }
+  },
+  {
+    "scannedAt": "2026-12-17T23:03:04.701Z",
+    "durationMs": 154474,
+    "activeExperimentCount": 394,
+    "newExperimentCount": 0,
+    "removedExperimentCount": 0,
+    "hosts": {
+      "canary": {
+        "skipped": false,
+        "reason": "entry assets changed",
+        "experimentCount": 392,
+        "entryAssetCount": 311,
+        "discoveredAssetCount": 5099,
+        "scannedAssetCount": 5088,
+        "failedAssetCount": 0,
+        "elapsedMs": 147417
+      },
+      "production": {
+        "skipped": true,
+        "reason": "entry assets unchanged",
+        "experimentCount": 393,
+        "entryAssetCount": 310,
+        "discoveredAssetCount": 5096,
+        "scannedAssetCount": 0,
+        "failedAssetCount": 0,
+        "elapsedMs": 99
+      }
+    }
   }
 ]
