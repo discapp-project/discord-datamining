@@ -5,8 +5,8 @@ const statusFilter = document.querySelector('#status-filter');
 const hostFilter = document.querySelector('#host-filter');
 const typeFilter = document.querySelector('#type-filter');
 const sortFilter = document.querySelector('#sort-filter');
-const defaultSort = 'last-newest';
-const sortOptions = new Set(['last-newest', 'last-oldest', 'first-newest', 'first-oldest']);
+const defaultSort = 'first-newest';
+const sortOptions = new Set(['first-newest', 'first-oldest', 'last-newest', 'last-oldest']);
 const statusOptions = new Set(['all', 'active', 'inactive']);
 const hostOptions = new Set(['all', 'canary', 'production']);
 
