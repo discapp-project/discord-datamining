@@ -19,6 +19,8 @@
 * { box-sizing: border-box; }
 
 body {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 100vh;
   margin: 0;
@@ -51,7 +53,7 @@ a:hover { color: var(--mint); }
 .top-links .icon-link { display: grid; width: 24px; height: 24px; place-items: center; color: var(--muted); }
 .icon-link svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
-.page-content { width: min(100% - 48px, 1440px); margin: 30px auto 0; }
+.page-content { flex: 1; width: min(100% - 48px, 1440px); margin: 30px auto 0; }
 .intro { margin-bottom: 23px; }
 .intro-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .intro-title { display: flex; min-width: 0; align-items: center; gap: 12px; }
@@ -141,8 +143,12 @@ select { min-width: 145px; padding: 0 30px 0 12px; cursor: pointer; }
 .detail-empty { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
 .notice { margin: 0; padding: 28px 15px; color: var(--muted); font-size: 13px; text-align: center; }
 .notice.error { color: #e9a1a1; }
-.site-footer { display: flex; justify-content: space-between; gap: 16px; padding: 24px 0 32px; color: var(--muted); font-size: 11px; }
-.site-footer a { color: var(--blue); }
+.site-footer { align-self: stretch; width: 100%; padding: 24px; background: #000; color: #f3f5f4; font-size: 14px; }
+.footer-content { display: grid; justify-items: center; gap: 17px; width: 100%; text-align: center; }
+.footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 24px; width: 100%; }
+.site-footer a { color: inherit; }
+.site-footer a:hover { color: var(--mint); }
+.footer-content p { margin: 0; font-size: 13px; line-height: 1.5; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
 
 @media (max-width: 860px) {
@@ -176,7 +182,7 @@ select { min-width: 145px; padding: 0 30px 0 12px; cursor: pointer; }
   h1 { font-size: 22px; }
   .subtitle { max-width: 34ch; font-size: 13px; line-height: 1.5; }
   .search-panel { padding: 13px; }
-  .site-footer { flex-direction: column; }
+  .site-footer { padding: 22px 16px; }
 }
 
 @media (max-width: 600px) {
