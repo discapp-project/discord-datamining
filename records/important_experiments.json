@@ -1,0 +1,122 @@
+[
+  {
+    "id": "2026-11-discord-labs",
+    "description": "Feature that allows nitro users to try different experiments before they're released."
+  },
+  {
+    "id": "2026-12-steam-friend-matching",
+    "description": "Feature that allows users to find friends on Steam through Discord."
+  },
+  {
+    "id": "2026-10-favorite-gif-categories",
+    "description": "Feature that allows people to categorize their favorite GIFs for easier access."
+  },
+  {
+    "id": "2026-11-eclair",
+    "description": "Allows nitro basic users to upload files up to 100MB."
+  },
+  {
+    "id": "2026-11-stream-drawing",
+    "description": "Feature that allows users to draw on top of streams."
+  },
+  {
+    "id": "2026-11-pass-the-controller",
+    "description": "Feature that allows users to take control of game inputs."
+  },
+  {
+    "id": "2026-11-phoenix-app-access",
+    "description": "Feature that allows nitro users to access Discord Phoenix early."
+  },
+  {
+    "id": "2026-10-orb-void",
+    "description": "Feature that allows users to put their orbs into a \"void\". This seems to be for upgrading an orbs badge."
+  },
+  {
+    "id": "2026-11-premium-group-continuation-40",
+    "description": "Discord is discontinuing their \"group nitro\" feature."
+  },
+  {
+    "id": "2026-09-linked-game-org-invites-dev",
+    "description": "Feature that allows Social SDK powered games to manage servers where you can sync roles, chats, etc."
+  },
+  {
+    "id": "2026-09-hexagon-campaign-client",
+    "description": "Free GTA6 styled theme, display name style, and app icon starting on 11/16/2026."
+  },
+  {
+    "id": "2026-09-desktop-voice-message-recording",
+    "description": "Allows users on the desktop client to record voice messages."
+  },
+  {
+    "id": "2026-09-default-emojis",
+    "description": "Allows nitro users to use special emojis in provided packs without needing to join servers."
+  },
+  {
+    "id": "2026-09-friends-sidebar",
+    "description": "Allows users to view friend's activities and sort them by activity, game, and alphabetically without having to go to the friends list."
+  },
+  {
+    "id": "2026-08-game-mode",
+    "description": "A new setting that that allwos users to reduce both CPU and GPU usage."
+  },
+  {
+    "id": "2026-09-automod-application-rules",
+    "description": "Allows applications to, using automod, scan messages for rule breaking content."
+  },
+  {
+    "id": "2026-09-youtube-3p",
+    "description": "ALlows nitro users to access a youtube promotion which provides them a 20% discount for six months."
+  },
+  {
+    "id": "2026-08-tiny-bronco",
+    "description": "The return of Discord's global age assurance which applies to all users regardless if regional laws require it."
+  },
+  {
+    "id": "2026-06-nitro-gdm-cap-increase",
+    "description": "Allows nitro users to invite up to 25 users to a group DM."
+  },
+  {
+    "id": "2026-08-video-guard",
+    "description": "Blocks users in brazil from viewing / starting video calls due to a court order."
+  },
+  {
+    "id": "2026-08-user-bio-max-length",
+    "description": "Allows users to set a longer bio description up to 300 characters."
+  },
+  {
+    "id": "2026-07-clips-on-profile-setter",
+    "description": "Allows users to use a new widget to display up to four Discord clips."
+  },
+  {
+    "id": "2026-09-autoclips",
+    "description": "New feature which will automatically try and clip special events on your stream for you without you having to press the clip button."
+  },
+  {
+    "id": "2026-07-vibegrations-guild",
+    "description": "Allows users to describe a application to Discord's AI and have the application automatically generated for them."
+  },
+  {
+    "id": "2026-06-game-server-hosting-in-shop",
+    "description": "Allows server owners to rent game servers for their servers via boosts for multiple games."
+  },
+  {
+    "id": "2026-02-gift-cards",
+    "description": "Discord is planning on bringing both virtual and physical gift cards."
+  },
+  {
+    "id": "2026-05-spatial-audio-for-voice",
+    "description": "Feature which allows users to enable spatial audio for voice calls."
+  },
+  {
+    "id": "2026-03-conversation-highlighting-utility",
+    "description": "Internal-Only tool which allows for viewing what general topics are being discussed in a channel."
+  },
+  {
+    "id": "2026-02-announcement-composer",
+    "description": "Allows people sending messages in announcement channels to attach header images and publish messages with a single click."
+  },
+  {
+    "id": "2026-01-voice-dares-v0",
+    "description": "Allows users to challange friends in voice channels to to complete a task."
+  }
+]

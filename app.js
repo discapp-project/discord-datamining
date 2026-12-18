@@ -2,6 +2,7 @@ const recordsPath = './records/';
 const listElement = document.querySelector('#experiment-list');
 const searchInput = document.querySelector('#search-input');
 const statusFilter = document.querySelector('#status-filter');
+const importantFilter = document.querySelector('#important-filter');
 const hostFilter = document.querySelector('#host-filter');
 const typeFilter = document.querySelector('#type-filter');
 const sortFilter = document.querySelector('#sort-filter');
@@ -31,8 +32,9 @@ function formatDate(value, id) {
   return new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric', ...(value ? { day: 'numeric' } : {}) }).format(date);
 }
 
-function buildExperiments(seenIds, activeByHost, history) {
+function buildExperiments(seenIds, activeByHost, history, importantExperiments) {
   const hostsById = new Map();
+  const importantById = new Map(importantExperiments.map(entry => [entry.id, entry]));
   for (const [host, ids] of Object.entries(activeByHost)) {
     for (const id of ids) {
       const hosts = hostsById.get(id) || [];
@@ -44,6 +46,7 @@ function buildExperiments(seenIds, activeByHost, history) {
   const ids = new Set([...seenIds, ...hostsById.keys(), ...Object.keys(history || {})]);
   return [...ids].map(id => {
     const entry = history?.[id] || {};
+    const annotation = importantById.get(id);
     const hosts = [...new Set([...(entry.hosts || []), ...(hostsById.get(id) || [])])].sort();
     const isActive = hostsById.has(id);
     const status = isActive ? 'Active' : 'Inactive';
@@ -51,13 +54,15 @@ function buildExperiments(seenIds, activeByHost, history) {
     const searchable = [
       id, prettifyId(id), status, ...hosts, ...(entry.variants || []), ...(entry.defaultConfig || []),
       ...(entry.apiRoutes || []), ...(entry.locationHints || []), ...(entry.behaviorApis || []),
-      entry.scope, entry.exposureTracking, ...sourceValues, ...(entry.changes || [])
+      entry.scope, entry.exposureTracking, ...sourceValues, ...(entry.changes || []), annotation?.description
     ].join(' ').toLowerCase();
     return {
       id,
       name: prettifyId(id),
       hosts,
       status,
+      important: Boolean(annotation),
+      description: annotation?.description || '',
       firstSeen: entry.firstSeen || null,
       lastSeen: entry.lastSeen || entry.firstSeen || null,
       details: entry,
@@ -124,7 +129,13 @@ function makeExperimentDetails(experiment) {
   if (panel.childElementCount === 0) {
     panel.append(makeElement('div', 'detail-item detail-empty', 'Detailed metadata will be collected on the next tracker run.'));
   }
-  embed.append(header, panel);
+  embed.append(header);
+  if (experiment.description) {
+    const description = makeElement('p', 'experiment-description');
+    description.append(makeElement('strong', '', 'Notes: '), document.createTextNode(experiment.description));
+    embed.append(description);
+  }
+  embed.append(panel);
   disclosure.append(embed);
   return disclosure;
 }
@@ -141,6 +152,7 @@ function restoreUrlState() {
   const params = new URLSearchParams(window.location.search);
   searchInput.value = params.get('experiment') || params.get('q') || '';
   statusFilter.value = statusOptions.has(params.get('status')) ? params.get('status') : 'all';
+  importantFilter.value = params.get('important') === '1' ? 'important' : 'all';
   hostFilter.value = hostOptions.has(params.get('host')) ? params.get('host') : 'all';
   sortFilter.value = sortOptions.has(params.get('sort')) ? params.get('sort') : defaultSort;
   const requestedType = params.get('type');
@@ -152,6 +164,7 @@ function syncUrlState() {
   const query = searchInput.value.trim();
   if (query) params.set('q', query);
   if (statusFilter.value !== 'all') params.set('status', statusFilter.value);
+  if (importantFilter.value === 'important') params.set('important', '1');
   if (hostFilter.value !== 'all') params.set('host', hostFilter.value);
   if (typeFilter.value !== 'all') params.set('type', typeFilter.value);
   if (sortFilter.value !== defaultSort) params.set('sort', sortFilter.value);
@@ -178,9 +191,10 @@ function render() {
   const [sortField, sortDirection] = sortFilter.value.split('-');
   const filtered = experiments.filter(experiment => {
     const statusMatches = selectedStatus === 'all' || experiment.status.toLowerCase() === selectedStatus;
+    const importanceMatches = importantFilter.value !== 'important' || experiment.important;
     const hostMatches = selectedHost === 'all' || experiment.hosts.includes(selectedHost);
     const typeMatches = selectedType === 'all' || experiment.details.scope === selectedType;
-    return statusMatches && hostMatches && typeMatches && (!query || experiment.searchable.includes(query));
+    return statusMatches && importanceMatches && hostMatches && typeMatches && (!query || experiment.searchable.includes(query));
   });
   filtered.sort((left, right) => {
     const difference = getSortTimestamp(right, sortField) - getSortTimestamp(left, sortField);
@@ -200,7 +214,10 @@ function render() {
     const row = makeElement('article', 'experiment-row');
     row.id = `experiment-${experiment.id}`;
     const name = makeElement('div', 'experiment-name');
-    name.append(makeElement('strong', '', experiment.name));
+    const title = makeElement('div', 'experiment-title');
+    title.append(makeElement('strong', '', experiment.name));
+    if (experiment.important) title.append(makeElement('span', 'importance-badge', 'Important'));
+    name.append(title);
     name.append(makeElement('code', '', experiment.id));
 
     const status = makeElement('span', `status status-${experiment.status.toLowerCase()}`, experiment.status);
@@ -223,12 +240,13 @@ function updateResultsFromUrl() {
 
 async function initialize() {
   try {
-    const [seenIds, activeByHost, history] = await Promise.all([
+    const [seenIds, activeByHost, history, importantExperiments] = await Promise.all([
       loadJson('seen_experiments.json'),
       loadJson('active_experiments.json'),
-      loadJson('experiment_history.json', true)
+      loadJson('experiment_history.json', true),
+      loadJson('important_experiments.json', true)
     ]);
-    experiments = buildExperiments(seenIds, activeByHost, history);
+    experiments = buildExperiments(seenIds, activeByHost, history, importantExperiments || []);
     populateTypeFilter();
     restoreUrlState();
     render();
@@ -249,6 +267,7 @@ function applyFilters() {
 
 searchInput.addEventListener('input', applyFilters);
 statusFilter.addEventListener('change', applyFilters);
+importantFilter.addEventListener('change', applyFilters);
 hostFilter.addEventListener('change', applyFilters);
 typeFilter.addEventListener('change', applyFilters);
 sortFilter.addEventListener('change', applyFilters);
@@ -256,6 +275,7 @@ window.addEventListener('popstate', updateResultsFromUrl);
 document.querySelector('#clear-button').addEventListener('click', () => {
   searchInput.value = '';
   statusFilter.value = 'all';
+  importantFilter.value = 'all';
   hostFilter.value = 'all';
   typeFilter.value = 'all';
   sortFilter.value = defaultSort;

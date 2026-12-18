@@ -110,7 +110,9 @@ select { min-width: 145px; padding: 0 30px 0 12px; cursor: pointer; }
 .experiment-row { min-height: 70px; padding: 11px 15px; border-bottom: 1px solid var(--line-soft); }
 .experiment-row:hover { background: #141617; }
 .experiment-name { min-width: 0; }
+.experiment-title { display: flex; min-width: 0; align-items: center; gap: 8px; }
 .experiment-name strong { display: block; overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.importance-badge { flex: 0 0 auto; padding: 3px 6px; border: 1px solid #53665b; border-radius: 4px; color: var(--mint); font-size: 10px; font-weight: 600; }
 .experiment-name code { display: block; overflow: hidden; margin-top: 4px; color: var(--muted); font: 11px "IBM Plex Mono", monospace; text-overflow: ellipsis; white-space: nowrap; }
 .status { width: fit-content; color: #c4cbc8; font-size: 12px; }
 .status-active { color: var(--mint); }
@@ -125,6 +127,7 @@ select { min-width: 145px; padding: 0 30px 0 12px; cursor: pointer; }
 .experiment-details[open] > summary::before { content: "-"; }
 .experiment-details > summary:hover, .experiment-details > summary:focus-visible { border-color: #53665b; background: #171b19; color: var(--mint); outline: none; }
 .metadata-embed { margin-top: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 7px; background: #0c0d0e; }
+.experiment-description { margin: 13px 0 0; color: #d3d8d6; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
 .embed-header { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line-soft); }
 .embed-image { width: 48px; height: 48px; flex: 0 0 auto; border-radius: 6px; object-fit: cover; }
 .embed-identity { display: grid; min-width: 0; gap: 4px; }
