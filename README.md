@@ -1,4 +1,4 @@
-# Discapp-project / discord-datamining
+# Discapp-project / experiment-datamining
 
 A small tracker that checks Discord Canary's public web app assets for new experiment IDs and posts them to the Discapp community server.
 
