@@ -2,13 +2,11 @@ Copyright © 2026 Discapp-Project / Discapp. All rights reserved.
 
 Hey! This repo is public so people can see how our datamining tools work, learn from them, and help make them better. Here's the deal.
 
-### What this covers
-
 This license covers the things Discapp wrote or made: our tracker and tool code, our own notes, labels, and descriptions, and project assets like our logo and favicon.
 
 It does not cover anything owned by Discord Inc., including Discord's code, assets, text, names, logos, or data. Those belong to Discord, and nothing here changes that.
 
-The data files in this repo are logs of what our tools found in Discord's public web app. We share them for education and community use. They don't give you any rights to Discord's material.
+The data files in this repo are logs of what our tools found in Discord's public web page. We share them for education and community use. They don't give you any rights to Discord's material.
 
 We're not affiliated with, endorsed by, or connected to Discord Inc. in any way.
 
@@ -45,6 +43,6 @@ Everything here is provided "as is." Use it at your own risk. Discovered feature
 
 ### Questions or takedowns
 
-If you're from Discord, or you think something here shouldn't be public, contact us at [legal@discapp.org] and we'll sort it out.
+If you're from Discord, or you think something here shouldn't be public, contact us at legal@discapp.org and we'll do our best to sort it out as quickly as possible!
 
 All rights not mentioned here are reserved by Discapp.
